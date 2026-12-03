@@ -378,12 +378,7 @@ function valasztEsemenyElem(kozelgoIdx) {
 
     elrejtLegordulo(document.getElementById("esemeny-lista"));
 
-    const sav = document.getElementById("legkozelebbi-sav");
-    if (sav) {
-        sav.style.display = "block";
-        sav.classList.remove("elmult-sav");
-        sav.innerHTML = `🏍️ Kiválasztott esemény: <b>${escapeHtml(rend.nev)}</b><br>📅 ${escapeHtml(rend.datum)} • 📍 ${escapeHtml(rend.hely)}`;
-    }
+    frissitKivalasztottEsemenySav(rend, false);
 
     const varosLista = getVarosokLista();
     let varosIdx = -1;
@@ -430,12 +425,7 @@ function mutatRendezveny(index) {
         valasztEsemenyElem(kozelgoIdx);
     } else {
         kiemeltTalalkozoCel = rend;
-        const sav = document.getElementById("legkozelebbi-sav");
-        if (sav) {
-            sav.style.display = "block";
-            sav.classList.remove("elmult-sav");
-            sav.innerHTML = `🏍️ Kiválasztott esemény: <b>${escapeHtml(rend.nev)}</b><br>📅 ${escapeHtml(rend.datum)} • 📍 ${escapeHtml(rend.hely)}`;
-        }
+        frissitKivalasztottEsemenySav(rend, false);
         frissitKivalasztottCelNezet(true);
     }
 }
@@ -1325,9 +1315,12 @@ function renderNaptarNapReszletek() {
                     <span>📍 ${escapeHtml(rend.hely)}</span>
                     ${tavSzoveg}
                 </div>
-                <button type="button" class="naptar-terkep-gomb" onclick="megnyitEsemenyANaptarbol(decodeURIComponent('${safeNev}'), decodeURIComponent('${safeDatum}'))">
-                    🗺️ Megtekintés a térképen és útvonaltervezés
-                </button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                    <button type="button" class="naptar-terkep-gomb" style="margin-top:0;" onclick="megnyitEsemenyANaptarbol(decodeURIComponent('${safeNev}'), decodeURIComponent('${safeDatum}'))">
+                        🗺️ Megtekintés a térképen és útvonaltervezés
+                    </button>
+                    ${(rend.plakatUrl || rend.url) ? `<button type="button" class="naptar-terkep-gomb" style="margin-top:0; background:rgba(255,107,0,0.2);" onclick="nyitPlakatNezo(decodeURIComponent('${encodeURIComponent(rend.plakatUrl || rend.url)}'), decodeURIComponent('${safeNev}'), decodeURIComponent('${safeDatum}'), decodeURIComponent('${encodeURIComponent(rend.hely || "")}'))">🖼️ Plakát</button>` : ""}
+                </div>
             </div>
         `;
     }).join("");
@@ -1355,9 +1348,115 @@ function megnyitEsemenyANaptarbol(nev, datum) {
 
 document.addEventListener("keydown", function(e) {
     if (e.key === "Escape") {
+        const plakatModal = document.getElementById("plakat-modal");
+        if (plakatModal && plakatModal.classList.contains("nyitva")) {
+            bezarPlakatNezo();
+            return;
+        }
         const modal = document.getElementById("naptar-modal");
         if (modal && modal.classList.contains("nyitva")) {
             bezarNaptarNezet();
         }
     }
 });
+
+// ============================================================================
+// ESEMÉNY PLAKÁT MEGJELENÍTÉS ÉS NAGYÍTÓ ABLAK (LIGHTBOX)
+// ============================================================================
+
+function alakitPlakatKepUrl(url) {
+    if (!url) return "";
+    const tiszta = url.trim();
+
+    // Google Drive megosztási link átalakítása közvetlenül beágyazható képpé
+    // Pl. https://drive.google.com/file/d/FILE_ID/view?usp=sharing -> https://lh3.googleusercontent.com/d/FILE_ID
+    const driveFileMatch = tiszta.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+    if (driveFileMatch && driveFileMatch[1]) {
+        return `https://lh3.googleusercontent.com/d/${driveFileMatch[1]}`;
+    }
+
+    const driveOpenMatch = tiszta.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/);
+    if (driveOpenMatch && driveOpenMatch[1]) {
+        return `https://lh3.googleusercontent.com/d/${driveOpenMatch[1]}`;
+    }
+
+    return tiszta;
+}
+
+function frissitKivalasztottEsemenySav(rend, isElmult = false) {
+    const sav = document.getElementById("legkozelebbi-sav");
+    if (!sav || !rend) return;
+
+    sav.style.display = "block";
+    if (isElmult) {
+        sav.classList.add("elmult-sav");
+    } else {
+        sav.classList.remove("elmult-sav");
+    }
+
+    const plakatUrl = rend.plakatUrl || rend.url || "";
+    const safeUrl = encodeURIComponent(plakatUrl);
+    const safeNev = encodeURIComponent(rend.nev || "");
+    const safeDatum = encodeURIComponent(rend.datum || "");
+    const safeHely = encodeURIComponent(rend.hely || "");
+
+    const plakatGombHtml = plakatUrl
+        ? `<div style="margin-top:6px;"><button type="button" class="plakat-sav-gomb" onclick="nyitPlakatNezo(decodeURIComponent('${safeUrl}'), decodeURIComponent('${safeNev}'), decodeURIComponent('${safeDatum}'), decodeURIComponent('${safeHely}'))">🖼️ Plakát megtekintése</button></div>`
+        : "";
+
+    if (isElmult) {
+        sav.innerHTML = `📜 Ez történt eddig: <b>${escapeHtml(rend.nev)}</b><br>📅 ${escapeHtml(rend.datum)} (lezajlott esemény) • 📍 ${escapeHtml(rend.hely)}${plakatGombHtml}`;
+    } else {
+        sav.innerHTML = `🏍️ Kiválasztott esemény: <b>${escapeHtml(rend.nev)}</b><br>📅 ${escapeHtml(rend.datum)} • 📍 ${escapeHtml(rend.hely)}${plakatGombHtml}`;
+    }
+}
+
+function nyitPlakatNezo(eredetiUrl, cim = "", datum = "", hely = "") {
+    if (!eredetiUrl) return;
+    const modal = document.getElementById("plakat-modal");
+    const cimElem = document.getElementById("plakat-ablak-cim");
+    const metaElem = document.getElementById("plakat-ablak-meta");
+    const linkElem = document.getElementById("plakat-eredeti-link");
+    const tartaloElem = document.getElementById("plakat-kep-tartalo");
+    if (!modal || !tartaloElem) return;
+
+    if (cimElem) cimElem.innerText = cim ? `🖼️ ${cim}` : "🖼️ Esemény plakátja";
+    if (metaElem) {
+        const reszek = [];
+        if (datum) reszek.push(`📅 ${datum}`);
+        if (hely) reszek.push(`📍 ${hely}`);
+        metaElem.innerText = reszek.join(" • ");
+    }
+    if (linkElem) {
+        linkElem.href = eredetiUrl;
+    }
+
+    const kepUrl = alakitPlakatKepUrl(eredetiUrl);
+    const safeEredeti = escapeHtml(eredetiUrl);
+
+    tartaloElem.innerHTML = `
+        <img src="${escapeHtml(kepUrl)}" alt="${escapeHtml(cim || "Esemény plakát")}"
+            onerror="this.style.display='none'; document.getElementById('plakat-fallback-uzenet').style.display='block';" />
+        <div id="plakat-fallback-uzenet" class="plakat-hiba-doboz" style="display:none;">
+            <p style="font-size:15px; font-weight:700; color:#ffffff; margin-bottom:8px;">A hivatkozott oldal nem közvetlen képfájlra mutat</p>
+            <p style="font-size:13px; color:#9ca3af; margin-bottom:16px;">Lehetséges, hogy Facebook-eseményre vagy külső weboldalra mutató linket adtál meg, amelyet a böngésző biztonsági okokból nem tud képként beágyazni.</p>
+            <a href="${safeEredeti}" target="_blank" rel="noopener" class="plakat-ujlap-gomb" style="display:inline-flex;">
+                🔗 Megnyitás új böngészőlapon
+            </a>
+        </div>
+    `;
+
+    modal.classList.add("nyitva");
+    document.body.style.overflow = "hidden";
+}
+
+function bezarPlakatNezo() {
+    const modal = document.getElementById("plakat-modal");
+    if (!modal) return;
+    modal.classList.remove("nyitva");
+
+    const naptarModal = document.getElementById("naptar-modal");
+    if (!naptarModal || !naptarModal.classList.contains("nyitva")) {
+        document.body.style.overflow = "";
+    }
+}

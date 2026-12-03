@@ -16,6 +16,20 @@ const honapKulcsok = [
 function getForrasOsztaly() { return " sa"; }
 function getForrasSzin() { return "#fbbf24"; }
 
+function tisztitPlakatLink(url) {
+    if (!url) return "";
+    let tiszta = url.toString().trim().replace(/^["']|["']$/g, "");
+    if (!tiszta) return "";
+    if (!/^https?:\/\//i.test(tiszta)) {
+        if (/^(www\.|drive\.google\.com|photos\.app\.goo\.gl|i\.imgur\.com|scontent)/i.test(tiszta)) {
+            tiszta = "https://" + tiszta;
+        } else {
+            return "";
+        }
+    }
+    return tiszta;
+}
+
 function elemzesEsemenyDatum(datumStr) {
     if (!datumStr) return null;
     const norm = datumStr.toLowerCase();
@@ -163,6 +177,10 @@ function renderElmultRendezvenyek() {
     const listaHtml = lista.map((rend) => {
         const tavSzoveg = rend.tavKm !== null ? ` (${rend.tavKm === 0 ? "helyben" : rend.tavKm + " km"})` : "";
         const isKiemelt = kiemeltTalalkozoCel && kiemeltTalalkozoCel.nev === rend.nev;
+        const plakatUrl = rend.plakatUrl || rend.url || "";
+        const plakatGomb = plakatUrl
+            ? `<button type="button" class="plakat-kis-gomb" onclick="event.stopPropagation(); nyitPlakatNezo(decodeURIComponent('${encodeURIComponent(plakatUrl)}'), decodeURIComponent('${encodeURIComponent(rend.nev)}'), decodeURIComponent('${encodeURIComponent(rend.datum)}'), decodeURIComponent('${encodeURIComponent(rend.hely)}'))">🖼️ Plakát</button>`
+            : "";
 
         return `
             <li class="rendezveny-elem elmult-elem${isKiemelt ? ' aktiv' : ''}" onclick="mutatElmultRendezveny(${rend.eredetiIdx})">
@@ -170,7 +188,10 @@ function renderElmultRendezvenyek() {
                 <div class="rendezveny-meta">
                     <span>📅 <b>${rend.datum}</b> (lezajlott)</span>
                     <span>📍 ${rend.hely}${tavSzoveg}</span>
-                    <span class="elo-jelveny sa">👥 Közösségi naptár</span>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-top:2px;">
+                        <span class="elo-jelveny sa">👥 Közösségi naptár</span>
+                        ${plakatGomb}
+                    </div>
                 </div>
             </li>
         `;
@@ -204,11 +225,15 @@ function mutatElmultRendezveny(elmultIdx) {
     const esemenyInput = document.getElementById("esemeny-input");
     if (esemenyInput) esemenyInput.value = "";
 
-    const sav = document.getElementById("legkozelebbi-sav");
-    if (sav) {
-        sav.style.display = "block";
-        sav.classList.add("elmult-sav");
-        sav.innerHTML = `📜 Ez történt eddig: <b>${rend.nev}</b><br>📅 ${rend.datum} (lezajlott esemény) • 📍 ${rend.hely}`;
+    if (typeof frissitKivalasztottEsemenySav === "function") {
+        frissitKivalasztottEsemenySav(rend, true);
+    } else {
+        const sav = document.getElementById("legkozelebbi-sav");
+        if (sav) {
+            sav.style.display = "block";
+            sav.classList.add("elmult-sav");
+            sav.innerHTML = `📜 Ez történt eddig: <b>${rend.nev}</b><br>📅 ${rend.datum} (lezajlott esemény) • 📍 ${rend.hely}`;
+        }
     }
 
     if (typeof valasztCelElem === "function") valasztCelElem(varosIdx, true);
@@ -237,13 +262,21 @@ function frissitMotorosRendezvenyek(cel) {
 
     const listaHtml = aktualisRendezvenyek.map((rend, index) => {
         const isKiemelt = kiemeltTalalkozoCel && kiemeltTalalkozoCel.nev === rend.nev;
+        const plakatUrl = rend.plakatUrl || rend.url || "";
+        const plakatGomb = plakatUrl
+            ? `<button type="button" class="plakat-kis-gomb" onclick="event.stopPropagation(); nyitPlakatNezo(decodeURIComponent('${encodeURIComponent(plakatUrl)}'), decodeURIComponent('${encodeURIComponent(rend.nev)}'), decodeURIComponent('${encodeURIComponent(rend.datum)}'), decodeURIComponent('${encodeURIComponent(rend.hely)}'))">🖼️ Plakát</button>`
+            : "";
+
         return `
             <li class="rendezveny-elem${isKiemelt ? ' aktiv' : ''}" id="rend-elem-${index}" onclick="mutatRendezveny(${index})">
                 <div class="rendezveny-cim">${rend.nev}</div>
                 <div class="rendezveny-meta">
                     <span>📅 <b>${rend.datum}</b></span>
                     <span>📍 ${rend.hely} (${rend.tavKm === 0 ? "helyben" : rend.tavKm + " km"})</span>
-                    <span class="elo-jelveny sa">👥 Közösségi naptár</span>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-top:2px;">
+                        <span class="elo-jelveny sa">👥 Közösségi naptár</span>
+                        ${plakatGomb}
+                    </div>
                 </div>
             </li>
         `;
@@ -283,18 +316,30 @@ function feldolgozCsvSzoveget(csvSzoveg) {
 
     if (sorok.length > 1) {
         const elvalaszto = sorok[0].includes(";") ? ";" : ",";
-        const fejlecElso = (parseCsvSor(sorok[0], elvalaszto)[0] || "").toLowerCase();
+        const fejlecMezok = parseCsvSor(sorok[0], elvalaszto);
+        const fejlecElso = (fejlecMezok[0] || "").toLowerCase();
         const fejlecVanIdobelyeg = fejlecElso.includes("időbélyeg") || fejlecElso.includes("timestamp");
+
+        // Megkeressük a "Plakát linkje" oszlop indexét a fejléc alapján (alapértelmezetten F oszlop -> index 5)
+        let plakatOszlopIdx = fejlecMezok.findIndex(h => {
+            const norm = (h || "").toLowerCase();
+            return norm.includes("plakát") || norm.includes("plakat") || norm.includes("kép") || norm.includes("kep") || norm.includes("link") || norm.includes("poster");
+        });
+        if (plakatOszlopIdx === -1) {
+            plakatOszlopIdx = fejlecVanIdobelyeg ? 5 : 4;
+        }
 
         for (let i = 1; i < sorok.length; i++) {
             const mezok = parseCsvSor(sorok[i], elvalaszto);
-            const eltolas = (fejlecVanIdobelyeg || mezok.length >= 5) ? 1 : 0;
+            const eltolas = fejlecVanIdobelyeg ? 1 : 0;
 
             if (mezok.length >= 4 + eltolas && mezok[0 + eltolas]) {
                 const nev = (mezok[0 + eltolas] || "").replace(/^["']|["']$/g, "");
                 const datum = (mezok[1 + eltolas] || "").replace(/^["']|["']$/g, "");
                 const idopont = (mezok[2 + eltolas] || "").replace(/^["']|["']$/g, "");
                 const hely = (mezok[3 + eltolas] || "").replace(/^["']|["']$/g, "");
+                const nyersPlakat = mezok[plakatOszlopIdx] || "";
+                const plakatUrl = tisztitPlakatLink(nyersPlakat);
 
                 const teljesDatum = idopont ? `${datum} (${idopont})` : datum;
                 const varosTalalat = typeof keresHelyszintSzovegben === "function"
@@ -316,7 +361,8 @@ function feldolgozCsvSzoveget(csvSzoveg) {
                     lat: varosTalalat ? varosTalalat.lat : 47.4979,
                     lng: varosTalalat ? varosTalalat.lng : 19.0402,
                     forras: "saját",
-                    url: "",
+                    plakatUrl: plakatUrl,
+                    url: plakatUrl,
                     korabbi: false
                 });
             }
@@ -378,9 +424,10 @@ async function letoltGoogleCsv() {
         } catch (e) {}
     }
 
-    throw new Error("A Google Táblázat nem érhető el.");
+    throw new Error("A Google Táblázat nem érhető el (ellenőrizd a nyilvános közzétételt).");
 }
 
+// Automatikus Google Táblázat CSV betöltés
 async function frissitOsszesRendezveny() {
     const allapotDoboz = document.getElementById("forras-allapot");
     const frissitGomb = document.getElementById("btn-frissit-rendezvenyek");
